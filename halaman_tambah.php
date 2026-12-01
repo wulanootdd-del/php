@@ -2,6 +2,43 @@
 <?php
 include "koneksi.php";
 
+$edit = false;
+
+// Data awal untuk form tambah
+$data = [
+    'no' => '',
+    'kode' => '',
+    'kompetensi' => '',
+    'nis' => '',
+    'nama' => '',
+    'tahun_angkatan' => '',
+    'file_foto' => ''
+];
+
+// Jika ada parameter no, ambil data untuk diedit
+if (isset($_GET['no'])) {
+
+    $id = $_GET['no'];
+
+    $stmt = mysqli_prepare(
+        $link,
+        "SELECT * FROM nama_kelas WHERE no = ?"
+    );
+
+    mysqli_stmt_bind_param($stmt, "s", $id);
+    mysqli_stmt_execute($stmt);
+
+    $hasil = mysqli_stmt_get_result($stmt);
+    $data = mysqli_fetch_assoc($hasil);
+
+    if (!$data) {
+        die("Data tidak ditemukan!");
+    }
+
+    $edit = true;
+}
+
+// Proses simpan atau update
 if (isset($_POST['simpan'])) {
 
     $kd = $_POST['kode'];
@@ -9,71 +46,92 @@ if (isset($_POST['simpan'])) {
     $nm = $_POST['nama'];
     $th = $_POST['tahun_angkatan'];
 
-    try {
+    // Ambil kompetensi
+    $stmt = mysqli_prepare(
+        $link,
+        "SELECT kompetensi FROM kategori_kelompok WHERE kode = ?"
+    );
 
-        // 1. Ambil kompetensi berdasarkan kode
-        $stmt = mysqli_prepare(
-            $link,
-            "SELECT kompetensi FROM kategori_kelompok WHERE kode = ?"
+    mysqli_stmt_bind_param($stmt, "s", $kd);
+    mysqli_stmt_execute($stmt);
+
+    $hasil = mysqli_stmt_get_result($stmt);
+    $kategori = mysqli_fetch_assoc($hasil);
+
+    if (!$kategori) {
+        die("Kompetensi tidak ditemukan!");
+    }
+
+    $komp = $kategori['kompetensi'];
+
+    // Foto lama
+    $foto = $_POST['foto_lama'] ?? '';
+
+    // Jika upload foto baru
+    if (
+        isset($_FILES['file_foto']) &&
+        $_FILES['file_foto']['error'] === UPLOAD_ERR_OK
+    ) {
+
+        $ekstensi = strtolower(
+            pathinfo($_FILES['file_foto']['name'], PATHINFO_EXTENSION)
         );
 
-        mysqli_stmt_bind_param($stmt, "s", $kd);
-        mysqli_stmt_execute($stmt);
-
-        $hasil = mysqli_stmt_get_result($stmt);
-        $data_k = mysqli_fetch_assoc($hasil);
-
-        if (!$data_k) {
-            throw new Exception("Kode kompetensi tidak ditemukan.");
+        if (!in_array($ekstensi, ['jpg', 'jpeg', 'png', 'webp'])) {
+            die("Format foto tidak diperbolehkan!");
         }
 
-        $komp = $data_k['kompetensi'];
+        $folder = __DIR__ . "/foto/";
 
-        // 2. Proses upload foto
-        $foto = "";
-
-        if (
-            isset($_FILES['file_foto']) &&
-            $_FILES['file_foto']['error'] !== UPLOAD_ERR_NO_FILE
-        ) {
-
-            if ($_FILES['file_foto']['error'] !== UPLOAD_ERR_OK) {
-                throw new Exception("Upload foto gagal.");
-            }
-
-            $ekstensi = strtolower(
-                pathinfo($_FILES['file_foto']['name'], PATHINFO_EXTENSION)
-            );
-
-            $daftar_ekstensi = ['jpg', 'jpeg', 'png', 'webp'];
-
-            if (!in_array($ekstensi, $daftar_ekstensi)) {
-                throw new Exception("Format foto harus JPG, JPEG, PNG, atau WEBP.");
-            }
-
-            $folder = __DIR__ . "/foto/";
-
-            if (!is_dir($folder)) {
-                mkdir($folder, 0755, true);
-            }
-
-            if (!is_writable($folder)) {
-                throw new Exception("Folder foto tidak bisa ditulisi.");
-            }
-
-            $foto = uniqid("foto_") . "." . $ekstensi;
-
-            if (!move_uploaded_file(
-                $_FILES['file_foto']['tmp_name'],
-                $folder . $foto
-            )) {
-                throw new Exception("Gagal memindahkan foto.");
-            }
+        if (!is_dir($folder)) {
+            mkdir($folder, 0755, true);
         }
 
-        // 3. Simpan data ke database
+        $foto_baru = uniqid("foto_") . "." . $ekstensi;
+
+        if (!move_uploaded_file(
+            $_FILES['file_foto']['tmp_name'],
+            $folder . $foto_baru
+        )) {
+            die("Upload foto gagal!");
+        }
+
+        $foto = $foto_baru;
+    } elseif (
+        isset($_FILES['file_foto']) &&
+        $_FILES['file_foto']['error'] !== UPLOAD_ERR_NO_FILE
+    ) {
+        die("Terjadi kesalahan upload foto!");
+    }
+
+    // Jika sedang edit
+    if (!empty($_POST['no'])) {
+
+        $id = $_POST['no'];
+
+        $sql = "UPDATE nama_kelas SET
+                kode = ?,
+                kompetensi = ?,
+                nis = ?,
+                nama = ?,
+                tahun_angkatan = ?,
+                file_foto = ?
+                WHERE no = ?";
+
+        $stmt = mysqli_prepare($link, $sql);
+
+        mysqli_stmt_bind_param(
+            $stmt,
+            "sssssss",
+            $kd, $komp, $nis, $nm, $th, $foto, $id
+        );
+
+    } else {
+
+        // Jika sedang tambah data
         $sql = "INSERT INTO nama_kelas
-                (kode, kompetensi, nis, nama, tahun_angkatan, file_foto)
+                (kode, kompetensi, nis, nama,
+                 tahun_angkatan, file_foto)
                 VALUES (?, ?, ?, ?, ?, ?)";
 
         $stmt = mysqli_prepare($link, $sql);
@@ -81,52 +139,51 @@ if (isset($_POST['simpan'])) {
         mysqli_stmt_bind_param(
             $stmt,
             "ssssss",
-            $kd,
-            $komp,
-            $nis,
-            $nm,
-            $th,
-            $foto
+            $kd, $komp, $nis, $nm, $th, $foto
         );
+    }
 
-        mysqli_stmt_execute($stmt);
-
-        // 4. Kembali ke halaman utama
-        header("Location: halaman_main.php");
+    if (mysqli_stmt_execute($stmt)) {
+        header("Location: modify.php");
         exit;
-
-    } catch (Throwable $e) {
-        echo "<p style='color:red;'>Gagal menyimpan: "
-            . htmlspecialchars($e->getMessage())
-            . "</p>";
+    } else {
+        echo "Gagal menyimpan: " . htmlspecialchars(mysqli_stmt_error($stmt));
     }
 }
 ?>
 
-<h2>Tambah Data Siswa</h2>
+<h2>
+<?php echo $edit ? "Edit Data Siswa" : "Tambah Data Siswa"; ?>
+</h2>
 
-<form action="" method="post" enctype="multipart/form-data">
+<form method="POST" action="" enctype="multipart/form-data">
 
-<table border="1" cellpadding="15" cellspacing="0" width="500">
+<?php if ($edit): ?>
+    <input type="hidden" name="no"
+        value="<?php echo htmlspecialchars($data['no']); ?>">
+<?php endif; ?>
+
+<input type="hidden" name="foto_lama"
+    value="<?php echo htmlspecialchars($data['file_foto']); ?>">
+
+<table border="1" cellpadding="8" cellspacing="0">
+
 <tr>
-<td>
-<table cellpadding="8" width="100%">
-
-<tr>
-<td width="180">Masukan kompetensi</td>
+<td>Kompetensi</td>
 <td>
 <select name="kode" required>
-<option value="">-- Pilih Kompetensi --</option>
 
 <?php
-$h = mysqli_query(
-    $link,
-    "SELECT * FROM kategori_kelompok"
-);
+$h = mysqli_query($link, "SELECT * FROM kategori_kelompok");
 
 while ($d = mysqli_fetch_assoc($h)) {
+
+    $selected = ($d['kode'] == $data['kode'])
+        ? "selected"
+        : "";
+
     echo "<option value='" .
-        htmlspecialchars($d['kode']) . "'>" .
+        htmlspecialchars($d['kode']) . "' $selected>" .
         htmlspecialchars($d['kompetensi']) .
         "</option>";
 }
@@ -137,35 +194,51 @@ while ($d = mysqli_fetch_assoc($h)) {
 </tr>
 
 <tr>
-<td>Masukan NIS</td>
-<td><input type="text" name="nis" required></td>
+<td>NIS</td>
+<td>
+<input type="text" name="nis" required
+value="<?php echo htmlspecialchars($data['nis']); ?>">
+</td>
 </tr>
 
 <tr>
-<td>Masukan Nama</td>
-<td><input type="text" name="nama" required></td>
+<td>Nama</td>
+<td>
+<input type="text" name="nama" required
+value="<?php echo htmlspecialchars($data['nama']); ?>">
+</td>
 </tr>
 
 <tr>
-<td>Masukan Tahun Angkatan</td>
-<td><input type="text" name="tahun_angkatan" required></td>
+<td>Tahun Angkatan</td>
+<td>
+<input type="text" name="tahun_angkatan" required
+value="<?php echo htmlspecialchars($data['tahun_angkatan']); ?>">
+</td>
 </tr>
 
 <tr>
-<td>Upload File Foto</td>
-<td><input type="file" name="file_foto" accept=".jpg,.jpeg,.png,.webp"></td>
+<td>Foto</td>
+<td>
+
+<?php if (!empty($data['file_foto'])): ?>
+    <img src="foto/<?php echo htmlspecialchars($data['file_foto']); ?>"
+    width="100"><br><br>
+<?php endif; ?>
+
+<input type="file" name="file_foto"
+accept=".jpg,.jpeg,.png,.webp">
+
+</td>
 </tr>
 
 <tr>
 <td></td>
 <td>
-<input type="submit" name="simpan" value="Simpan">
+<input type="submit" name="simpan"
+value="<?php echo $edit ? 'Update Data' : 'Simpan Data'; ?>">
 </td>
 </tr>
 
 </table>
-</td>
-</tr>
-</table>
-
 </form>

@@ -1,6 +1,6 @@
 
 <?php
-$c = mysqli_connect("localhost", "root", "", "ujian_radit") 
+$c = mysqli_connect("localhost", "admin_ujian", "123", "ujian_radit") 
 ; $k = mysqli_real_escape_string($c, $_GET['kode'] ?? '');
  ?> 
 
